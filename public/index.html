@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cyber-Snake IO</title>
+    <style>
+        body { margin: 0; background: #000; color: #fff; font-family: 'Orbitron', sans-serif; overflow: hidden; touch-action: none; }
+        #game-container { width: 100vw; height: 100vh; position: relative; background: #050a0f; }
+        canvas { display: block; cursor: none; }
+        #ui { position: absolute; top: 20px; left: 20px; color: #00ffcc; font-size: 20px; z-index: 5; pointer-events: none; }
+        #leaderboard { position: absolute; top: 20px; right: 20px; background: rgba(0,0,0,0.8); padding: 15px; border: 1px solid #00ffcc; border-radius: 10px; font-size: 12px; min-width: 140px; z-index: 5; }
+        .lb-entry { display: flex; justify-content: space-between; margin-bottom: 5px; }
+        #overlay { 
+            position: absolute; inset: 0; z-index: 20; display: flex; justify-content: center; align-items: center; 
+            background: linear-gradient(rgba(0,0,0,0.7), rgba(0,0,0,0.7)), url('logo.png'); 
+            background-size: cover; background-position: center; 
+        }
+        #menu-card { background: rgba(10, 30, 40, 0.95); padding: 40px; border: 2px solid #00ffcc; border-radius: 20px; text-align: center; width: 80%; max-width: 350px; }
+        input { padding: 12px; background: #000; color: #fff; border: 1px solid #00ffcc; margin-bottom: 20px; font-family: 'Orbitron'; text-align: center; width: 90%; outline: none; }
+        button { padding: 15px; background: #00ffcc; border: none; font-family: 'Orbitron'; font-weight: bold; cursor: pointer; border-radius: 50px; width: 100%; color: #000; font-size: 18px; }
+        #joy-base { position: absolute; bottom: 50px; left: 50px; width: 100px; height: 100px; background: rgba(0,255,204,0.1); border: 2px solid rgba(0,255,204,0.3); border-radius: 50%; display: none; }
+        #joy-stick { position: absolute; top: 25px; left: 25px; width: 50px; height: 50px; background: #00ffcc; border-radius: 50%; opacity: 0.5; }
+    </style>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div id="game-container">
+        <div id="ui">CHARGE: <span id="score">0</span></div>
+        <div id="leaderboard"><strong>TOP PILOTS</strong><div id="lb-content"></div></div>
+        <div id="joy-base"><div id="joy-stick"></div></div>
+        <div id="overlay">
+            <div id="menu-card">
+                <h1>CYBER SNAKE</h1>
+                <div id="cooldown-timer" style="color: #ff0044; font-size: 20px; margin-bottom: 20px; display: none;">REBOOTING: <span id="timer-secs">3</span>s</div>
+                <input type="text" id="nick" placeholder="PILOT TAG" maxlength="12"><br>
+                <button id="spawn-btn" onclick="spawn()">INITIALIZE</button>
+            </div>
+        </div>
+        <canvas id="game"></canvas>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        const socket = io();
+        const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+        const joyBase = document.getElementById('joy-base'), joyStick = document.getElementById('joy-stick');
+        let gameState = { players: {}, foods: [], leaderboard: [] }, keys = {};
+        const WORLD_SIZE = 2500;
+        let lastLength = 15;
+
+        // --- LOCAL AUDIO ENGINE ---
+        const sfxEat = new Audio('eat.mp3');
+        const sfxDie = new Audio('die.mp3');
+        const sfxSpawn = new Audio('spawn.mp3');
+        let audioCtx;
+
+        function spawn() { 
+            // Resume Audio Context on button click (Required for sound to work)
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            sfxSpawn.play().catch(() => {});
+            socket.emit('spawn', document.getElementById('nick').value); 
+            document.getElementById('overlay').style.display = 'none'; 
+        }
+
+        window.onresize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
+        window.onresize();
+
+        window.onkeydown = e => { keys[e.key.toLowerCase()] = true; updateDir(); };
+        window.onkeyup = e => keys[e.key.toLowerCase()] = false;
+        function updateDir() {
+            let dx=0, dy=0;
+            if(keys['w'] || keys['arrowup']) dy--; if(keys['s'] || keys['arrowdown']) dy++; 
+            if(keys['a'] || keys['arrowleft']) dx--; if(keys['d'] || keys['arrowright']) dx++;
+            if(dx!==0 || dy!==0) socket.emit('move', Math.atan2(dy, dx));
+        }
+
+        socket.on('died', () => {
+            sfxDie.play().catch(()=>{});
+            lastLength = 15;
+            const btn = document.getElementById('spawn-btn'), timerDiv = document.getElementById('cooldown-timer'), secsText = document.getElementById('timer-secs'), overlay = document.getElementById('overlay');
+            overlay.style.display = 'flex'; btn.style.display = 'none'; timerDiv.style.display = 'block';
+            let count = 3; secsText.innerText = count;
+            const interval = setInterval(() => {
+                count--; secsText.innerText = count;
+                if (count <= 0) { clearInterval(interval); timerDiv.style.display = 'none'; btn.style.display = 'inline-block'; }
+            }, 1000);
+        });
+
+        socket.on('update', data => {
+            gameState = data;
+            const me = gameState.players[socket.id];
+            if (me) {
+                document.getElementById('score').innerText = Math.floor((me.length - 15) * 10);
+                if (me.length > lastLength) {
+                    sfxEat.cloneNode(true).play().catch(()=>{});
+                    lastLength = me.length;
+                }
+            }
+            document.getElementById('lb-content').innerHTML = gameState.leaderboard.map(e => `<div class="lb-entry"><span>${e.name}</span><span>${e.score}</span></div>`).join('');
+        });
+
+        function draw() {
+            ctx.fillStyle = '#050a0f'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            const me = gameState.players[socket.id];
+            if (me) {
+                ctx.save(); ctx.translate(canvas.width/2-me.x, canvas.height/2-me.y);
+                ctx.strokeStyle = '#00ffcc'; ctx.lineWidth = 15; ctx.strokeRect(0, 0, WORLD_SIZE, WORLD_SIZE);
+                gameState.foods.forEach(f => { ctx.fillStyle = f.color; ctx.beginPath(); ctx.arc(f.x, f.y, 5, 0, Math.PI*2); ctx.fill(); });
+                Object.values(gameState.players).forEach(p => {
+                    ctx.fillStyle = p.color;
+                    p.segments.forEach((s, i) => {
+                        let sz = i === 0 ? 15 : 12 - (i * 0.05); if (sz < 8) sz = 8;
+                        ctx.beginPath(); ctx.arc(s.x, s.y, sz, 0, Math.PI*2); ctx.fill();
+                    });
+                    ctx.fillStyle = "white"; ctx.font = "10px Orbitron"; ctx.fillText(p.name, p.x-15, p.y-25);
+                });
+                ctx.restore();
+            }
+            requestAnimationFrame(draw);
+        }
+        draw();
+    </script>
+</body>
+</html>

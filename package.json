@@ -1,0 +1,13 @@
+{
+  "name": "cyber-snake",
+  "version": "1.0.0",
+  "description": "Cyber Snake Multiplayer",
+  "main": "server.js",
+  "dependencies": {
+    "express": "^4.18.2",
+    "socket.io": "^4.6.1"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
